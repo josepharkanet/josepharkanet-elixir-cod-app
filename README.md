@@ -59,3 +59,47 @@ amount. Phase 2's COD order-form removes this.
 - **OTP phone verification:** the feature COD sellers pay for (cuts fake orders).
 - **COD order form:** create the order with the fee at checkout time (correct email).
 - **App Store listing** + review + support. Differentiator: OTP + fees + Arabic/MENA focus.
+
+## Abandoned checkout recovery
+
+Shopify's own "Recover abandoned checkout" automation is switched on and fires on every
+abandoned checkout, then fails at the final step with *"customer is not subscribed to
+marketing"*. Its last action is a **marketing** email, which refuses a non-subscriber by
+design. Over 28 days that produced **22 abandoned checkouts and 1 sent email**.
+
+Nothing in Shopify's settings changes that. There is no abandoned checkout template under
+Settings > Notifications, and the manual "send a recovery email" button has been removed
+from the abandoned checkout page. So this service sends it instead.
+
+**No new Shopify scope is needed.** `abandonedCheckouts` runs on `read_orders`, which this
+app already has.
+
+### How it works
+Every 30 minutes it asks Shopify for abandoned checkouts created in the last 24 hours,
+filtered to `status:open recovery_state:not_recovered email_state:not_sent`. That last
+filter means anyone Shopify managed to email is left alone, so a subscriber never gets
+two. It then skips anything with no email, no recovery URL, already completed, younger
+than an hour, already mailed by us, or opted out, and emails the rest.
+
+The email is bilingual, lists what they left, shows the total, and links to Shopify's own
+`abandonedCheckoutUrl`, which restores their exact cart in one click.
+
+### Switching it on
+1. Give the Coolify app a **persistent volume mounted at `/data`**, and set `DATA_DIR=/data`.
+   Without it a redeploy loses the "already mailed" list and someone inside the 24h window
+   could be mailed twice.
+2. Set `PUBLIC_URL` to this service's own https URL. The opt-out link is built from it and
+   served by this app at `/recovery/opt-out`.
+3. Fill in the `SMTP_*` and `MAIL_FROM` variables. `SMTP_PASS` is an **app password**, not
+   the mailbox login.
+4. Deploy with `RECOVERY_ENABLED=true` and `RECOVERY_DRY_RUN=true`. Fifteen seconds after
+   boot the log prints who it *would* have mailed. Check that list.
+5. Set `RECOVERY_DRY_RUN=false` and redeploy.
+
+### Before 1 January 2027
+`abandonedCheckoutUrl` is protected customer data. Shopify's docs say that from **1 January
+2027 for custom apps** the field requires approved access to all four protected customer
+fields (name, email, phone, address). Without it the query returns `data: null` and this
+service logs *"protected customer data access may be required"* and sends nothing.
+
+Request it in the Dev Dashboard under the app's **Customer data** section before that date.

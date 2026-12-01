@@ -17,6 +17,7 @@
  */
 const http = require("http");
 const crypto = require("crypto");
+const recovery = require("./recovery");
 
 const {
   SHOP = "nkqtxa-gi.myshopify.com",
@@ -525,7 +526,18 @@ async function ensureWebhooks() {
 }
 
 const server = http.createServer((req, res) => {
-  if (req.method === "GET") { res.writeHead(200); res.end("COD Fee service is running."); return; }
+  if (req.method === "GET") {
+    // The opt-out link in a recovery email. Signed, so it cannot be forged and the
+    // address list cannot be walked by guessing.
+    const u = new URL(req.url, "http://localhost");
+    if (u.pathname === "/recovery/opt-out") {
+      const out = recovery.handleOptOut(u.searchParams);
+      res.writeHead(out.status, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(out.html);
+      return;
+    }
+    res.writeHead(200); res.end("COD Fee service is running."); return;
+  }
   if (req.method !== "POST") { res.writeHead(405); res.end("Method not allowed"); return; }
 
   const chunks = [];
@@ -575,4 +587,8 @@ const server = http.createServer((req, res) => {
 server.listen(Number(PORT), () => {
   console.log(`COD Fee service listening on :${PORT}`);
   ensureWebhooks().catch((e) => console.warn("ensureWebhooks:", e.message));
+  // Abandoned checkout recovery. Polls rather than listens: Shopify has no "abandoned"
+  // webhook, only checkouts/create and checkouts/update, which fire while the shopper is
+  // still typing. Off unless RECOVERY_ENABLED=true.
+  recovery.start(gql);
 });
