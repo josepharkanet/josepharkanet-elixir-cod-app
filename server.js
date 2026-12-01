@@ -18,6 +18,7 @@
 const http = require("http");
 const crypto = require("crypto");
 const recovery = require("./recovery");
+const whatsapp = require("./whatsapp");
 
 const {
   SHOP = "nkqtxa-gi.myshopify.com",
@@ -525,6 +526,49 @@ async function ensureWebhooks() {
   }
 }
 
+/* ── Order confirmation on WhatsApp ───────────────────────────────────────────────
+ * Shopify already emails an order confirmation. This is the same news on the channel
+ * UAE customers actually read.
+ *
+ * It is a TEMPLATE, because a business cannot send free text to someone who has not
+ * messaged it in the last 24 hours. The wording lives in WhatsApp Manager; WA_TPL_ORDER
+ * names it and the two values below fill its {{1}} and {{2}} in order.
+ *
+ * Tagged like every other handler here, because Shopify retries this webhook and a
+ * customer getting their order confirmation twice looks like a double charge. */
+const WA_ORDER_TAG = "wa-order-notified";
+
+async function notifyOrderWhatsApp(order) {
+  if (!whatsapp.enabled()) return { skipped: "WhatsApp not configured" };
+  if (!whatsapp.config.orderTemplate) return { skipped: "no order template name set" };
+
+  const phone = whatsapp.normalise(
+    order.phone || order.shipping_address?.phone || order.billing_address?.phone || order.customer?.phone || ""
+  );
+  if (!phone) return { skipped: "no phone on the order" };
+
+  const gid = `gid://shopify/Order/${order.id}`;
+  const cur = await gql(`query($id:ID!){ order(id:$id){ tags } }`, { id: gid });
+  if ((cur?.data?.order?.tags || []).includes(WA_ORDER_TAG)) return { skipped: "already notified" };
+
+  const first = (order.customer?.first_name || order.shipping_address?.first_name || "").trim() || "there";
+  const total = `${order.total_price} ${order.currency}`;
+
+  const res = await whatsapp.sendTemplate(
+    phone,
+    whatsapp.config.orderTemplate,
+    whatsapp.config.orderLang,
+    [first, order.name || String(order.order_number || ""), total],
+    order.order_status_url || ""
+  );
+
+  // Only tag on a real send. A dry run, or a failure, must stay retryable.
+  if (res.ok && !res.dryRun) {
+    await gql(`mutation($id:ID!,$tags:[String!]!){ tagsAdd(id:$id,tags:$tags){ userErrors{ message } } }`, { id: gid, tags: [WA_ORDER_TAG] });
+  }
+  return res;
+}
+
 const server = http.createServer((req, res) => {
   if (req.method === "GET") {
     // The opt-out link in a recovery email. Signed, so it cannot be forged and the
@@ -570,7 +614,12 @@ const server = http.createServer((req, res) => {
         // the new group must not be in the list while the old one is being swept.
         const spent = await retireVoucherGroup(body);
         const voucher = await issueVoucher(body);
-        result = { cod, giftBox, spent, voucher };
+        // Last, and never allowed to fail the webhook: a WhatsApp that did not go is not
+        // a reason for Shopify to retry the fee and the voucher.
+        let wa;
+        try { wa = await notifyOrderWhatsApp(body); }
+        catch (e) { wa = { error: e.message }; console.warn("whatsapp order notify:", e.message); }
+        result = { cod, giftBox, spent, voucher, wa };
       } else {
         result = { skipped: `unhandled topic ${topic}` };
       }

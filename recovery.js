@@ -51,6 +51,7 @@ const {
   STORE_URL = "https://www.elixirbeauty.com",
 } = process.env;
 
+const whatsapp = require("./whatsapp");
 const smtpMailer = require("./mailer");
 const graphMailer = require("./graph-mailer");
 
@@ -73,9 +74,9 @@ function loadState() {
   try {
     const raw = fs.readFileSync(STATE_FILE, "utf8");
     const s = JSON.parse(raw);
-    return { sent: s.sent || {}, optOut: s.optOut || {}, lastTo: s.lastTo || {} };
+    return { sent: s.sent || {}, sentWa: s.sentWa || {}, optOut: s.optOut || {}, lastTo: s.lastTo || {} };
   } catch (_) {
-    return { sent: {}, optOut: {}, lastTo: {} };
+    return { sent: {}, sentWa: {}, optOut: {}, lastTo: {} };
   }
 }
 
@@ -90,6 +91,9 @@ function saveState(state) {
     }
     for (const [to, at] of Object.entries(state.lastTo || {})) {
       if (Number(at) && Number(at) < cutoff) delete state.lastTo[to];
+    }
+    for (const [id, at] of Object.entries(state.sentWa || {})) {
+      if (Number(at) && Number(at) < cutoff) delete state.sentWa[id];
     }
     fs.writeFileSync(STATE_FILE, JSON.stringify(state), "utf8");
   } catch (e) {
@@ -156,7 +160,9 @@ query($q:String!,$n:Int!){
       createdAt
       completedAt
       abandonedCheckoutUrl
-      customer{ email firstName }
+      customer{ email firstName phone }
+      billingAddress{ phone }
+      shippingAddress{ phone }
       totalPriceSet{ shopMoney{ amount currencyCode } }
       lineItems(first:20){
         nodes{
@@ -335,9 +341,42 @@ async function runOnce(gql) {
 
     if (why) { skipped++; continue; }
 
+    /* WhatsApp runs alongside the email rather than instead of it, and keeps its own
+     * sent marker, so a failure on one channel does not block a retry on the other.
+     * A shopper with both on file gets a nudge on each. To make it WhatsApp only, leave
+     * the mail settings empty; to turn WhatsApp off, WA_ENABLED=false.
+     *
+     * The phone is whichever of the three places Shopify put one. Someone who abandoned
+     * at the email step has none, which is most of the early abandonments, so this
+     * reaches fewer people than the email does. */
+    const phone = whatsapp.normalise(
+      co.customer?.phone || co.shippingAddress?.phone || co.billingAddress?.phone || ""
+    );
+    if (whatsapp.enabled() && phone && !state.sentWa[co.id]) {
+      try {
+        const first = (co.customer?.firstName || "").trim() || "there";
+        const res = await whatsapp.sendTemplate(
+          phone,
+          whatsapp.config.cartTemplate,
+          whatsapp.config.cartLang,
+          [first, money(co.totalPriceSet)],
+          co.abandonedCheckoutUrl
+        );
+        if (res.ok && !res.dryRun) {
+          state.sentWa[co.id] = now;
+          saveState(state);
+          console.log(`recovery: whatsapped ${phone} about ${co.name}`);
+        } else if (!res.ok) {
+          console.warn(`recovery: whatsapp skipped for ${co.name}: ${res.skipped || res.error}`);
+        }
+      } catch (e) {
+        console.warn(`recovery: whatsapp failed for ${co.name}:`, e.message);
+      }
+    }
+
     const msg = compose(co);
     if (dryRun) {
-      console.log(`recovery DRY RUN would email ${email} about ${co.name} (${money(co.totalPriceSet)})`);
+      console.log(`recovery DRY RUN would email ${email} about ${co.name} (${money(co.totalPriceSet)})${phone ? ` [phone on file: ${phone}]` : " [no phone]"}`);
       sent++;
       continue;
     }
