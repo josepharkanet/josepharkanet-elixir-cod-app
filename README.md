@@ -103,3 +103,50 @@ fields (name, email, phone, address). Without it the query returns `data: null` 
 service logs *"protected customer data access may be required"* and sends nothing.
 
 Request it in the Dev Dashboard under the app's **Customer data** section before that date.
+
+## WhatsApp
+
+Order confirmations and the cart reminder also go out on WhatsApp, through the Cloud API.
+`whatsapp.js` holds the sender, `server.js` calls it on `orders/create`, `recovery.js`
+calls it alongside the recovery email.
+
+**You cannot send free text.** Outside the 24 hour window that opens when a customer
+writes to you first, every message must be a template Meta has approved in advance. So the
+wording lives in WhatsApp Manager, not in this repo, and the code only names a template and
+fills its `{{1}}`, `{{2}}` in order. Changing a word means a new review.
+
+Approved 1 Dec 2026 on WABA `1382576980627450`, all in plain `en`:
+
+| Template | Category | Variables | Button |
+|---|---|---|---|
+| `order_confirmed` | Utility | name, order number, total | order status page |
+| `cart_reminder` | Marketing | name, cart total | recovery link, plus a fixed "Chat with us" |
+| `order_dispatched` | Utility | name, order number, tracking number | order status page (in review) |
+
+Three things that are easy to get wrong here:
+
+- **A template button cannot carry a whole link**, only a suffix appended to a fixed base.
+  `WA_LINK_BASE` must match the template's base exactly, and `linkSuffix()` strips it off.
+  Shopify sometimes returns these URLs on the myshopify.com host instead of the storefront,
+  which is why that function accepts both: refusing one would drop the whole message,
+  because a dynamic URL button cannot be left unfilled.
+- **Meta rejects wa.me links in buttons** outright ("Direct links to WhatsApp aren't
+  allowed for buttons"). The care button on `cart_reminder` therefore points at
+  `elixirbeauty.com/whatsapp`, a Shopify URL redirect to `wa.me/971567117700`. If that
+  redirect is ever deleted the button dies, so leave it in place.
+- **A number in national format is skipped, not guessed.** A real abandoned checkout
+  carried the Bahrain number `33119889`, eight digits with no country code. The address's
+  country code rescues it; without one the message is skipped, because a guessed prefix is
+  a stranger's phone.
+
+### What is left before it sends
+The account still has only Meta's free test number, which reaches five whitelisted
+recipients. To go live:
+
+1. Register **+971 54 514 1572** on the WABA. The account is capped at one number, so the
+   test number has to be removed first, and someone has to read the verification code.
+2. Create a **System User** in Business Settings with `whatsapp_business_messaging` and
+   generate a permanent token. The temporary token expires in 24 hours.
+3. Set `WA_PHONE_NUMBER_ID` and `WA_TOKEN` in Coolify, leave `WA_DRY_RUN=true`, redeploy,
+   and read the log. It prints every message it would have sent.
+4. Set `WA_DRY_RUN=false` and `WA_ENABLED=true`.

@@ -16,10 +16,25 @@
  * Template names and languages come from env, because they have to match what Meta
  * actually approved, which is not known until it is approved.
  *
- * Status as of 1 Dec 2026: the WhatsApp Business Account (1840784297338243) has one
- * number registered, +1 555-453-3033, which is Meta's free TEST number. It reaches only
- * up to five recipients whitelisted in WhatsApp Manager, and there are zero approved
- * templates. So this is wired and waiting rather than live.
+ * Status as of 1 Dec 2026. The WhatsApp Business Account in use is 1382576980627450,
+ * reached through app 2628168481000686. Three templates exist, all English:
+ *
+ *   order_confirmed   Utility     APPROVED   {{1}} name, {{2}} order number, {{3}} total
+ *                                            button: dynamic URL, order status page
+ *   cart_reminder     Marketing   APPROVED   {{1}} name, {{2}} total
+ *                                            button 0: dynamic URL, checkout recovery
+ *                                            button 1: static URL, customer care chat
+ *   order_dispatched  Utility     in review  {{1}} name, {{2}} order number, {{3}} AWB
+ *                                            button: dynamic URL, order status page
+ *
+ * Note cart_reminder's second button. It is STATIC, so it carries no send-time value and
+ * urlButton() below still addresses index 0. It points at elixirbeauty.com/whatsapp,
+ * which is a Shopify URL redirect to wa.me/971567117700, because Meta rejects a wa.me
+ * link in a template button outright ("Direct links to WhatsApp aren't allowed").
+ *
+ * What is still missing is the number: the account has only Meta's free TEST number,
+ * +1 555-453-3033, which reaches five whitelisted recipients. Registering
+ * +971 54 514 1572 and setting WA_PHONE_NUMBER_ID and WA_TOKEN is what makes this live.
  */
 
 const {
@@ -38,6 +53,9 @@ const {
 
   // The fixed part of the URL button, which must match the template exactly.
   WA_LINK_BASE = "https://www.elixirbeauty.com/",
+
+  // Only used to recognise the store's other hostname in linkSuffix() below.
+  SHOP = "nkqtxa-gi.myshopify.com",
 } = process.env;
 
 const on = (v) => String(v).toLowerCase() === "true";
@@ -99,9 +117,27 @@ function linkSuffix(url) {
   const u = String(url || "");
   const base = String(WA_LINK_BASE);
   if (u.startsWith(base)) return u.slice(base.length);
-  // Not under the expected base. Sending the whole URL as the suffix would produce a
-  // broken link, so say so rather than send something that 404s.
-  return null;
+
+  /* Shopify does not always hand back the primary domain. An order_status_url or an
+   * abandonedCheckoutUrl can arrive on nkqtxa-gi.myshopify.com instead of
+   * www.elixirbeauty.com, and the two serve the same path: the myshopify host redirects
+   * to the storefront. Refusing those would silently drop the whole message, because a
+   * template with a dynamic URL button cannot be sent without its button value.
+   *
+   * So accept either of the store's own hosts and rebuild the suffix from the path. Any
+   * other host is still refused: the suffix is appended to OUR base, so a foreign host
+   * would produce a link to a page that does not exist. */
+  try {
+    const parsed = new URL(u);
+    const baseUrl = new URL(base);
+    const ours = new Set([baseUrl.hostname, SHOP.toLowerCase()]);
+    if (!ours.has(parsed.hostname.toLowerCase())) return null;
+    if (!parsed.pathname.startsWith(baseUrl.pathname)) return null;
+    return parsed.pathname.slice(baseUrl.pathname.length) + parsed.search;
+  } catch (_) {
+    // Not a URL at all.
+    return null;
+  }
 }
 
 const textParams = (values) => ({
