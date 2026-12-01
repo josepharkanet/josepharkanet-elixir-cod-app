@@ -30,6 +30,7 @@ const {
   RECOVERY_DELAY_MINUTES = "60",      // how long to let them come back on their own
   RECOVERY_MAX_AGE_HOURS = "24",      // past this, a reminder is just noise
   RECOVERY_MIN_TOTAL = "0",           // skip trivial carts, in shop currency
+  RECOVERY_COOLDOWN_HOURS = "24",     // never mail the same person twice inside this
   RECOVERY_DRY_RUN = "false",         // log what it would send, send nothing
   DATA_DIR = "./data",
 
@@ -65,9 +66,9 @@ function loadState() {
   try {
     const raw = fs.readFileSync(STATE_FILE, "utf8");
     const s = JSON.parse(raw);
-    return { sent: s.sent || {}, optOut: s.optOut || {} };
+    return { sent: s.sent || {}, optOut: s.optOut || {}, lastTo: s.lastTo || {} };
   } catch (_) {
-    return { sent: {}, optOut: {} };
+    return { sent: {}, optOut: {}, lastTo: {} };
   }
 }
 
@@ -79,6 +80,9 @@ function saveState(state) {
     const cutoff = Date.now() - 7 * 86400000;
     for (const [id, at] of Object.entries(state.sent)) {
       if (Number(at) && Number(at) < cutoff) delete state.sent[id];
+    }
+    for (const [to, at] of Object.entries(state.lastTo || {})) {
+      if (Number(at) && Number(at) < cutoff) delete state.lastTo[to];
     }
     fs.writeFileSync(STATE_FILE, JSON.stringify(state), "utf8");
   } catch (e) {
@@ -282,9 +286,25 @@ async function runOnce(gql) {
   const delayMs = Number(RECOVERY_DELAY_MINUTES) * 60000;
   const minTotal = Number(RECOVERY_MIN_TOTAL) || 0;
   const dryRun = on(RECOVERY_DRY_RUN);
+  const cooldownMs = Number(RECOVERY_COOLDOWN_HOURS) * 3600000;
 
   const since = new Date(now - maxAgeMs).toISOString();
   const all = await fetchCandidates(gql, since);
+
+  /* One email per person per run, and only their newest cart.
+   *
+   * Shoppers abandon the same cart more than once. The live data on the first dry run had
+   * one address with two checkouts nine minutes apart for the same AED 145 basket, which
+   * would have been two identical emails. Shopify lists each attempt as its own record,
+   * so the de-duplication has to happen here. The newest is kept because it is the one
+   * whose abandonedCheckoutUrl reflects what they last had in the basket. */
+  const newestPerEmail = new Map();
+  for (const co of all) {
+    const key = (co.customer?.email || "").trim().toLowerCase();
+    if (!key) continue;
+    const prev = newestPerEmail.get(key);
+    if (!prev || new Date(co.createdAt) > new Date(prev.createdAt)) newestPerEmail.set(key, co);
+  }
 
   let sent = 0, skipped = 0;
   for (const co of all) {
@@ -300,6 +320,8 @@ async function runOnce(gql) {
       : total < minTotal ? "below the minimum"
       : state.sent[co.id] ? "already sent"
       : state.optOut[email] ? "opted out"
+      : newestPerEmail.get(email) !== co ? "superseded by a newer cart from the same person"
+      : (now - Number(state.lastTo?.[email] || 0)) < cooldownMs ? "mailed this address recently"
       : !co.abandonedCheckoutUrl ? "no recovery url"
       : null;
 
@@ -318,6 +340,7 @@ async function runOnce(gql) {
         { to: email, subject: msg.subject, html: msg.html, text: msg.text, replyTo: MAIL_REPLY_TO || MAIL_FROM, listUnsubscribe: optOutUrl(email) }
       );
       state.sent[co.id] = now;
+      state.lastTo[email] = now;  // holds the cooldown across runs, not just within one
       saveState(state);           // write per send, so a crash cannot replay the batch
       sent++;
       console.log(`recovery: emailed ${email} about ${co.name}`);
