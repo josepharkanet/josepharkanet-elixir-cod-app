@@ -57,15 +57,40 @@ function enabled() {
  * plausible number that already carries a country code is ten digits, so anything shorter
  * is treated as missing and skipped.
  */
-function normalise(raw) {
+/* Dial codes for the countries this store actually ships to, used only to rescue a
+ * number stored in national format. Deliberately short: an unlisted country is skipped
+ * rather than guessed, because a wrong prefix is a stranger's phone. Add a row when a
+ * new market opens. */
+const DIAL = {
+  AE: "971", SA: "966", BH: "973", KW: "965", OM: "968", QA: "974",
+  EG: "20", JO: "962", LB: "961", IQ: "964",
+  IN: "91", PK: "92", PH: "63", GB: "44", US: "1", CA: "1",
+};
+
+function normalise(raw, countryCode) {
   let digits = String(raw || "").replace(/[^\d]/g, "");
+  if (!digits) return "";
+
   // 00 is the international dialling prefix, so 00971565819013 is the same number as
   // +971565819013 written another way. Drop it rather than reject it.
   if (digits.startsWith("00")) digits = digits.slice(2);
-  // A single leading zero is national format, like 0565819013 for a UAE mobile. E.164
-  // never starts with one, and sending it would reach nobody or the wrong country.
-  if (digits.startsWith("0")) return "";
+
+  const dial = DIAL[String(countryCode || "").toUpperCase()];
+
+  // National format, either a single leading zero (0565819013 for a UAE mobile) or just
+  // short (33119889 is how Shopify stored a real Bahrain number on an abandoned
+  // checkout). Either way E.164 needs the country code in front. Only do this when the
+  // ADDRESS tells us the country: guessing one sends the message to someone else.
+  if (digits.startsWith("0")) {
+    if (!dial) return "";
+    digits = dial + digits.replace(/^0+/, "");
+  } else if (digits.length < 10) {
+    if (!dial || digits.startsWith(dial)) return "";
+    digits = dial + digits;
+  }
+
   if (digits.length < 10 || digits.length > 15) return "";
+  if (digits.startsWith("0")) return "";
   return digits;
 }
 

@@ -542,8 +542,10 @@ async function notifyOrderWhatsApp(order) {
   if (!whatsapp.enabled()) return { skipped: "WhatsApp not configured" };
   if (!whatsapp.config.orderTemplate) return { skipped: "no order template name set" };
 
+  const addr = order.shipping_address || order.billing_address || null;
   const phone = whatsapp.normalise(
-    order.phone || order.shipping_address?.phone || order.billing_address?.phone || order.customer?.phone || ""
+    order.phone || order.shipping_address?.phone || order.billing_address?.phone || order.customer?.phone || "",
+    addr?.country_code
   );
   if (!phone) return { skipped: "no phone on the order" };
 

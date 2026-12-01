@@ -161,8 +161,8 @@ query($q:String!,$n:Int!){
       completedAt
       abandonedCheckoutUrl
       customer{ email firstName phone }
-      billingAddress{ phone }
-      shippingAddress{ phone }
+      billingAddress{ phone countryCodeV2 }
+      shippingAddress{ phone countryCodeV2 }
       totalPriceSet{ shopMoney{ amount currencyCode } }
       lineItems(first:20){
         nodes{
@@ -349,8 +349,10 @@ async function runOnce(gql) {
      * The phone is whichever of the three places Shopify put one. Someone who abandoned
      * at the email step has none, which is most of the early abandonments, so this
      * reaches fewer people than the email does. */
+    const addr = co.shippingAddress || co.billingAddress || null;
     const phone = whatsapp.normalise(
-      co.customer?.phone || co.shippingAddress?.phone || co.billingAddress?.phone || ""
+      co.customer?.phone || co.shippingAddress?.phone || co.billingAddress?.phone || "",
+      addr?.countryCodeV2
     );
     if (whatsapp.enabled() && phone && !state.sentWa[co.id]) {
       try {
