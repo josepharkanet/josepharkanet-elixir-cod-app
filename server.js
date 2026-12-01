@@ -642,4 +642,26 @@ server.listen(Number(PORT), () => {
   // webhook, only checkouts/create and checkouts/update, which fire while the shopper is
   // still typing. Off unless RECOVERY_ENABLED=true.
   recovery.start(gql);
+
+  /* Say out loud whether the WhatsApp credentials actually work.
+   *
+   * Dry run returns before it ever calls Graph, so it validates nothing about the token.
+   * Without this line a wrong or revoked token is indistinguishable from silence. It also
+   * prints the number, which catches a WA_PHONE_NUMBER_ID still pointing at the old test
+   * number after the real one is registered. */
+  if (whatsapp.enabled()) {
+    whatsapp.check().then((r) => {
+      if (r.ok) {
+        console.log(
+          `whatsapp: ready as ${r.name || "unnamed"} on ${r.number}` +
+          `${r.quality ? ` (quality ${r.quality})` : ""}` +
+          `${whatsapp.config.dryRun ? ", DRY RUN so nothing will be sent" : ""}`
+        );
+      } else {
+        console.warn(`whatsapp: NOT usable, ${r.error || r.skipped}`);
+      }
+    }).catch((e) => console.warn("whatsapp: check failed:", e.message));
+  } else {
+    console.log("whatsapp: off (needs WA_ENABLED, WA_PHONE_NUMBER_ID and WA_TOKEN)");
+  }
 });

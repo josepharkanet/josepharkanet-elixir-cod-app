@@ -202,11 +202,45 @@ async function sendTemplate(to, template, lang, body, link) {
   return { ok: false, error: `${err.code || r.status}: ${err.message || "send failed"}${err.error_data?.details ? " (" + err.error_data.details + ")" : ""}` };
 }
 
+/**
+ * Ask Graph to describe the configured phone number, once at boot.
+ *
+ * This exists BECAUSE of dry run, not in spite of it. sendTemplate() returns before it
+ * ever reaches Graph while WA_DRY_RUN is true, so a dry run proves the phone numbers, the
+ * template names and the link suffixes and proves nothing whatsoever about the token.
+ * Without this, a wrong or revoked token stays invisible until the first real send, where
+ * it looks like "WhatsApp just doesn't work".
+ *
+ * It only reads, so it is safe to run on every boot, and it names the number out loud,
+ * which is also the cheapest way to catch a WA_PHONE_NUMBER_ID left pointing at the old
+ * test number after the real one is registered.
+ */
+async function check() {
+  if (!enabled()) return { ok: false, skipped: "WhatsApp is not configured" };
+
+  const fields = "display_phone_number,verified_name,quality_rating";
+  const r = await fetch(
+    `https://graph.facebook.com/${WA_API_VERSION}/${WA_PHONE_NUMBER_ID}?fields=${fields}`,
+    { headers: { Authorization: `Bearer ${WA_TOKEN}` } }
+  );
+  const j = await r.json().catch(() => ({}));
+
+  if (r.ok && j.id) {
+    return { ok: true, number: j.display_phone_number, name: j.verified_name, quality: j.quality_rating };
+  }
+
+  // 190 is an expired or invalid token, 100 is usually a phone number ID that does not
+  // exist or that this token cannot see. Never log the token itself.
+  const err = j.error || {};
+  return { ok: false, error: `${err.code || r.status}: ${err.message || "lookup failed"}` };
+}
+
 module.exports = {
   enabled,
   normalise,
   linkSuffix,
   sendTemplate,
+  check,
   config: {
     orderTemplate: WA_TPL_ORDER, orderLang: WA_TPL_ORDER_LANG,
     cartTemplate: WA_TPL_CART, cartLang: WA_TPL_CART_LANG,
