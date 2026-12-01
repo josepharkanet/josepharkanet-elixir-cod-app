@@ -33,7 +33,7 @@
  * link in a template button outright ("Direct links to WhatsApp aren't allowed").
  *
  * What is still missing is the number: the account has only Meta's free TEST number,
- * +1 555-453-3033, which reaches five whitelisted recipients. Registering
+ * +1 555-671-2790, which reaches five whitelisted recipients. Registering
  * +971 54 514 1572 and setting WA_PHONE_NUMBER_ID and WA_TOKEN is what makes this live.
  */
 
