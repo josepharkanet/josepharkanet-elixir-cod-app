@@ -34,6 +34,9 @@ const {
   RECOVERY_DRY_RUN = "false",         // log what it would send, send nothing
   DATA_DIR = "./data",
 
+  // "graph" for Microsoft 365 (what elixirbeauty.com runs on), "smtp" for anything else.
+  MAIL_PROVIDER = "graph",
+
   SMTP_HOST = "",
   SMTP_PORT = "465",
   SMTP_USER = "",
@@ -48,7 +51,11 @@ const {
   STORE_URL = "https://www.elixirbeauty.com",
 } = process.env;
 
-const { sendMail } = require("./mailer");
+const smtpMailer = require("./mailer");
+const graphMailer = require("./graph-mailer");
+
+const useGraph = String(MAIL_PROVIDER).toLowerCase() !== "smtp";
+const mailer = useGraph ? graphMailer : smtpMailer;
 
 const STATE_FILE = path.join(DATA_DIR, "recovery.json");
 const on = (v) => String(v).toLowerCase() === "true";
@@ -276,7 +283,8 @@ You are getting this because you started a checkout at ${esc(STORE_NAME)}.${optO
 /* ---------- the run ----------------------------------------------------------------- */
 
 function configured() {
-  return !!(SMTP_HOST && SMTP_USER && SMTP_PASS && MAIL_FROM);
+  if (!MAIL_FROM) return false;
+  return useGraph ? graphMailer.configured() : !!(SMTP_HOST && SMTP_USER && SMTP_PASS);
 }
 
 async function runOnce(gql) {
@@ -335,9 +343,18 @@ async function runOnce(gql) {
     }
 
     try {
-      await sendMail(
-        { host: SMTP_HOST, port: SMTP_PORT, user: SMTP_USER, pass: SMTP_PASS, from: MAIL_FROM, fromName: MAIL_FROM_NAME, heloName: (MAIL_FROM.split("@")[1] || "localhost") },
-        { to: email, subject: msg.subject, html: msg.html, text: msg.text, replyTo: MAIL_REPLY_TO || MAIL_FROM, listUnsubscribe: optOutUrl(email) }
+      await mailer.sendMail(
+        {
+          from: MAIL_FROM, fromName: MAIL_FROM_NAME, replyTo: MAIL_REPLY_TO || MAIL_FROM,
+          // SMTP only; Graph ignores these.
+          host: SMTP_HOST, port: SMTP_PORT, user: SMTP_USER, pass: SMTP_PASS,
+          heloName: (MAIL_FROM.split("@")[1] || "localhost"),
+        },
+        {
+          to: email, subject: msg.subject, html: msg.html, text: msg.text,
+          replyTo: MAIL_REPLY_TO || MAIL_FROM,
+          listUnsubscribe: optOutUrl(email),   // SMTP only, see graph-mailer.js
+        }
       );
       state.sent[co.id] = now;
       state.lastTo[email] = now;  // holds the cooldown across runs, not just within one
@@ -359,7 +376,7 @@ function start(gql) {
     return;
   }
   if (!configured() && !on(RECOVERY_DRY_RUN)) {
-    console.warn("recovery: enabled but SMTP is not configured, so nothing will send");
+    console.warn(`recovery: enabled but ${useGraph ? "Graph" : "SMTP"} is not configured, so nothing will send`);
     return;
   }
   const everyMs = Math.max(5, Number(RECOVERY_POLL_MINUTES)) * 60000;
@@ -370,7 +387,7 @@ function start(gql) {
   };
   setTimeout(tick, 15000);        // let the process finish booting first
   setInterval(tick, everyMs);
-  console.log(`recovery: on, polling every ${everyMs / 60000} min${on(RECOVERY_DRY_RUN) ? " (DRY RUN)" : ""}`);
+  console.log(`recovery: on via ${useGraph ? "Microsoft Graph" : "SMTP"}, polling every ${everyMs / 60000} min${on(RECOVERY_DRY_RUN) ? " (DRY RUN)" : ""}`);
 }
 
 module.exports = { start, runOnce, handleOptOut, compose, configured };
