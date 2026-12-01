@@ -16,8 +16,18 @@
  * Template names and languages come from env, because they have to match what Meta
  * actually approved, which is not known until it is approved.
  *
- * Status as of 1 Dec 2026. The WhatsApp Business Account in use is 1382576980627450,
- * reached through app 2628168481000686. Three templates exist, all English:
+ * Status as of 1 Dec 2026. LIVE on +971 54 514 1572 (phone number ID 1439557565916070),
+ * on WhatsApp Business Account 1840784297338243, reached through app 2628168481000686.
+ *
+ * Note that the account and the app do NOT belong to the same pair you would guess. The
+ * app was first connected to 1382576980627450, which Meta auto-created and named "Test
+ * WhatsApp Business Account". That one is a dead end: its +1 555 test number CANNOT be
+ * deleted ("Test phone number cannot be deleted"), and an unverified business is capped
+ * at one number per account, so a real number can never go on it. The templates had to
+ * be rebuilt on 1840784297338243, whose placeholder number could be removed. The token
+ * still works across both because the system user holds both accounts.
+ *
+ * Three templates, all English:
  *
  *   order_confirmed   Utility     APPROVED   {{1}} name, {{2}} order number, {{3}} total
  *                                            button: dynamic URL, order status page
@@ -32,9 +42,9 @@
  * which is a Shopify URL redirect to wa.me/971567117700, because Meta rejects a wa.me
  * link in a template button outright ("Direct links to WhatsApp aren't allowed").
  *
- * What is still missing is the number: the account has only Meta's free TEST number,
- * +1 555-671-2790, which reaches five whitelisted recipients. Registering
- * +971 54 514 1572 and setting WA_PHONE_NUMBER_ID and WA_TOKEN is what makes this live.
+ * What is still open: business verification was SUBMITTED AND REJECTED, which is why the
+ * account is capped at one number and at roughly 2,000 new conversations a day. Fixing
+ * that is a document re-submission in Security Centre, not a code change.
  */
 
 const {

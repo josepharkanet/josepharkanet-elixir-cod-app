@@ -115,7 +115,8 @@ writes to you first, every message must be a template Meta has approved in advan
 wording lives in WhatsApp Manager, not in this repo, and the code only names a template and
 fills its `{{1}}`, `{{2}}` in order. Changing a word means a new review.
 
-Approved 1 Dec 2026 on WABA `1382576980627450`, all in plain `en`:
+Approved 1 Dec 2026 on WABA `1840784297338243`, live on **+971 54 514 1572**, all in
+plain `en`:
 
 | Template | Category | Variables | Button |
 |---|---|---|---|
@@ -139,14 +140,22 @@ Three things that are easy to get wrong here:
   country code rescues it; without one the message is skipped, because a guessed prefix is
   a stranger's phone.
 
-### What is left before it sends
-The account still has only Meta's free test number, which reaches five whitelisted
-recipients. To go live:
+### The account is not the one you would guess
+Meta auto-created a second account named **"Test WhatsApp Business Account"**
+(`1382576980627450`) when the app was set up, and the first set of templates went there.
+That account is a dead end: its `+1 555` test number **cannot be deleted** (Meta refuses
+outright), and an unverified business is capped at one number per account, so a real
+number can never be added to it. The templates were rebuilt on `1840784297338243`, whose
+placeholder number could be removed.
 
-1. Register **+971 54 514 1572** on the WABA. The account is capped at one number, so the
-   test number has to be removed first, and someone has to read the verification code.
-2. Create a **System User** in Business Settings with `whatsapp_business_messaging` and
-   generate a permanent token. The temporary token expires in 24 hours.
-3. Set `WA_PHONE_NUMBER_ID` and `WA_TOKEN` in Coolify, leave `WA_DRY_RUN=true`, redeploy,
-   and read the log. It prints every message it would have sent.
-4. Set `WA_DRY_RUN=false` and `WA_ENABLED=true`.
+The system user holds both accounts, so the same token works either way. But if the
+templates ever look missing, check which account you are looking at first.
+
+### What is left
+- `order_dispatched` is still in review, and nothing calls it yet: dispatch runs from
+  `elixir-inventory`, not from this service.
+- `WA_DRY_RUN` is still `true`. Read the boot line and a cycle of the recovery log, then
+  set it to `false`.
+- **Business verification was submitted and rejected.** That is what caps the account at
+  one number and about 2,000 new conversations a day. It needs documents re-submitted in
+  Security Centre.
